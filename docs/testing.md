@@ -294,6 +294,31 @@ and active CPU and peak RSS. It prints `key=value` lines (`--out FILE` keeps the
 a gate: the figures depend on the machine and its load, so compare runs on one machine, and
 note the load lines it prints.
 
+## Benchmark on macOS
+
+`scripts/bench/macos.sh` takes the same options and prints the same figures as the Linux one,
+under `macos.`: it runs on the logged-in, unlocked desktop (macOS has no private display) with
+a private `XDG_CONFIG_HOME` and `XDG_RUNTIME_DIR`, the release daemon and the end to end
+fixture (`scripts/e2e/mac_app.swift`), and needs the Accessibility grant for the process that
+runs it, as `scripts/e2e-macos.sh` does. Idle CPU and RSS over `--idle` (30) seconds; hint show
+latency over `--runs` (40) activations of Ctrl+space, both the daemon's "labels shown" time and
+end to end, from the synthetic key going down to the label panel being on screen
+(`scripts/bench/mac_bench.swift` posts the key and polls the window list every millisecond in
+process, with the cost of one poll as `poll_cost_ms`); click accuracy over `--rounds` (3)
+passes of the buttons `One`..`Ten`, read back through the fixture's Accessibility counters;
+active CPU, the largest RSS sampled while labels were up and the kernel's lifetime peak of the
+physical footprint. CPU times and memory come from `proc_pid_rusage`, so no extra tools are
+needed. `--bin PATH` measures another binary (a bundle's binary runs in place, with its own
+grant).
+
+`--homerow` then measures Homerow (`/Applications/Homerow.app`, when installed) the same way
+where it can: its own shortcut (its `non-search-shortcut` setting), end to end latency to its
+overlay window, idle and active CPU and memory. Homerow logs no timings and its labels are not
+readable through Accessibility, so it has no daemon latency and no click accuracy. The script
+starts Homerow for the run and quits it afterwards, and refuses to run while Homerow is already
+running (both may hold Ctrl+space). The same caveat as on Linux applies: compare runs on one
+machine and note the load lines.
+
 ## Coverage
 
 `scripts/coverage.sh` (`just coverage`, `--html` for a report in `target/llvm-cov/html`) runs
