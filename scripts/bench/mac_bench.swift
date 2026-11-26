@@ -46,13 +46,12 @@ func count(_ pid: pid_t, atLeast level: Int) -> Int {
     onScreen(pid).filter { $0[kCGWindowLayer as String] as? Int ?? 0 >= level }.count
 }
 
-/// Nanoseconds per mach absolute time unit: rusage CPU times are in those units.
+/// Nanoseconds per mach absolute time unit: rusage CPU times are in those units. One reading
+/// of the clock in both units gives the ratio.
 func nanosecondsPerTick() -> Double {
-    var timebase = mach_timebase_info_data_t()
-    guard mach_timebase_info(&timebase) == KERN_SUCCESS, timebase.denom != 0 else {
-        fail("no mach timebase")
-    }
-    return Double(timebase.numer) / Double(timebase.denom)
+    let now = DispatchTime.now()
+    guard now.rawValue != 0 else { fail("no mach absolute time") }
+    return Double(now.uptimeNanoseconds) / Double(now.rawValue)
 }
 
 func usage(_ pid: pid_t) -> rusage_info_v4 {
