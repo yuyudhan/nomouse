@@ -7,6 +7,7 @@
 //! event loop; menu picks that concern only the app (settings, About, start at login, the
 //! update check) are carried out here.
 
+mod login_state;
 mod pages;
 mod screenshots;
 mod welcome;
@@ -27,6 +28,7 @@ use nomouse_sys_macos::ui::notice::Notice;
 use nomouse_sys_macos::ui::status::{MenuLine, Shortcut, StatusItem};
 use nomouse_sys_macos::ui::{self, UiEvent, panels};
 
+use login_state::LoginState;
 pub use screenshots::screenshots;
 pub use welcome::Onboarding;
 use window::{General, Handled, Outcome, SettingsWindow};
@@ -170,6 +172,8 @@ pub struct MenuBar {
     watch: IconWatch,
     state: MenuState,
     trusted: bool,
+    /// The login item as last read: see [`login_state`] for when it is read.
+    login: LoginState<fn() -> LoginItem>,
     window: Option<SettingsWindow>,
     /// The result windows on screen (they never block the daemon's loop).
     notices: Vec<OpenNotice>,
@@ -179,15 +183,6 @@ pub struct MenuBar {
     /// The hotkeys are released while a shortcut is recorded (the daemon was not paused).
     holding: bool,
     pending: VecDeque<Command>,
-}
-
-/// The menu bar's start at login state: `None` where nomouse cannot be a login item.
-fn start_at_login() -> Option<bool> {
-    match login::login_item() {
-        LoginItem::Enabled | LoginItem::NeedsApproval => Some(true),
-        LoginItem::Disabled => Some(false),
-        LoginItem::Unavailable(_) => None,
-    }
 }
 
 /// Asks for Accessibility with macOS's prompt (which lists nomouse) and opens its pane.
@@ -293,15 +288,17 @@ impl MenuBar {
             MENU_ICON,
             nomouse_core::Flavour::CURRENT.display_name(),
         );
+        let login = LoginState::new(login::login_item as fn() -> LoginItem);
         let mut menu_bar = Self {
             app,
             item,
             watch: IconWatch::new(Instant::now()),
             state: MenuState {
-                start_at_login: start_at_login(),
+                start_at_login: login.start_at_login(),
                 ..state
             },
             trusted: ax::is_process_trusted(false),
+            login,
             window: None,
             notices: Vec::new(),
             next_notice: 0,
@@ -343,19 +340,18 @@ impl MenuBar {
     fn general(&self) -> General {
         General {
             trusted: self.trusted,
-            login: login::login_item(),
+            login: self.login.item().clone(),
             update: self.state.update.clone(),
         }
     }
 
-    /// Re-reads what can change outside nomouse (the Accessibility grant, the login item) and
-    /// checks that the menu bar shows the icon. When it never does, a window says so once.
+    /// Re-reads the Accessibility grant, which can change outside nomouse, and checks that the
+    /// menu bar shows the icon. When it never does, a window says so once. The login item is not
+    /// read here: see [`login_state`].
     pub fn refresh(&mut self) {
         let trusted = ax::is_process_trusted(false);
-        let login = start_at_login();
-        if trusted != self.trusted || login != self.state.start_at_login {
+        if trusted != self.trusted {
             self.trusted = trusted;
-            self.state.start_at_login = login;
             self.redraw();
         }
         if tend(&mut self.item, &mut self.watch) {
@@ -368,6 +364,14 @@ impl MenuBar {
                 vec![("OK", Click::Close)],
                 true,
             );
+        }
+    }
+
+    /// Reads the login item again (it may have changed in System Settings) and redraws when it did.
+    fn reread_login(&mut self) {
+        if self.login.reread() {
+            self.state.start_at_login = self.login.start_at_login();
+            self.redraw();
         }
     }
 
@@ -384,6 +388,7 @@ impl MenuBar {
 
     /// Opens the settings window on `page`, in front.
     pub fn open_settings(&mut self, page: Option<usize>) {
+        self.reread_login();
         if self.window.is_none() {
             match SettingsWindow::new(self.app.main_thread()) {
                 Ok(window) => self.window = Some(window),
@@ -533,10 +538,11 @@ impl MenuBar {
                 true,
             );
         }
-        if login::login_item() == LoginItem::NeedsApproval {
+        self.login.reread();
+        if self.login.item() == &LoginItem::NeedsApproval {
             login::open_login_items_settings();
         }
-        self.state.start_at_login = start_at_login();
+        self.state.start_at_login = self.login.start_at_login();
         self.redraw();
     }
 
@@ -642,7 +648,9 @@ impl MenuBar {
             MenuAction::Warning => self.open_settings(Some(pages::GENERAL_PAGE)),
             MenuAction::Doctor => self.pending.push_back(Command::Doctor),
             MenuAction::StartAtLogin => {
-                let on = self.state.start_at_login != Some(true);
+                // The menu may show a state changed since in System Settings: act on the current one.
+                self.login.reread();
+                let on = self.login.start_at_login() != Some(true);
                 self.set_start_at_login(on);
             }
             MenuAction::CheckForUpdates => self.check_for_updates(true),

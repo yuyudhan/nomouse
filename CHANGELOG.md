@@ -7,6 +7,13 @@ the release's section; add entries under Unreleased as changes land.
 
 ## [Unreleased]
 
+### Fixed
+
+- macOS: nomouse no longer asks macOS for its login item status every 2 seconds. Each of those
+  lookups was logged by the system's background task daemon, about one a second, and that
+  pushed older entries out of the system log. The status is now read at launch, when the
+  settings window opens, and when Start at login is changed from the menu or the settings.
+
 ## [0.1.22] - 2026-11-16
 
 ### Added
