@@ -49,7 +49,8 @@ pub fn screenshots(dir: &Path) -> Result<Vec<PathBuf>, String> {
         active: true,
         warning: None,
         hotkeys: Some(config.hotkeys.clone()),
-        start_at_login: super::start_at_login(),
+        // MenuBar::new reads the login item itself.
+        start_at_login: None,
         update: UpdateLine::NotChecked,
     })
     .map_err(|error| error.to_string())?;
