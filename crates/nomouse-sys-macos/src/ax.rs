@@ -12,6 +12,7 @@ use objc2_core_foundation::{
 };
 
 use crate::error::AxError;
+use crate::pool::pooled;
 
 /// A decoded attribute value.
 #[derive(Debug, Clone, PartialEq)]
@@ -220,8 +221,10 @@ pub fn is_process_trusted(prompt: bool) -> bool {
     let key: &CFString = unsafe { kAXTrustedCheckOptionPrompt };
     let options =
         CFDictionary::<CFString, CFBoolean>::from_slices(&[key], &[CFBoolean::new(prompt)]);
-    // SAFETY: the dictionary maps the documented option key to a CFBoolean.
-    unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+    pooled(|| {
+        // SAFETY: the dictionary maps the documented option key to a CFBoolean.
+        unsafe { AXIsProcessTrustedWithOptions(Some(options.as_opaque())) }
+    })
 }
 
 /// Takes ownership of a +1 reference written by a `Copy` function.

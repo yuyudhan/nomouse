@@ -24,6 +24,7 @@ use nomouse_core::update::{self, UpdateStatus, release_url};
 use nomouse_sys_macos::app::{App, NotMainThread};
 use nomouse_sys_macos::ax;
 use nomouse_sys_macos::login::{self, LoginItem};
+use nomouse_sys_macos::pool::pooled;
 use nomouse_sys_macos::ui::notice::Notice;
 use nomouse_sys_macos::ui::status::{MenuLine, Shortcut, StatusItem};
 use nomouse_sys_macos::ui::{self, UiEvent, panels};
@@ -317,9 +318,11 @@ impl MenuBar {
 
     /// Changes the state and redraws the menu.
     pub fn update(&mut self, change: impl FnOnce(&mut MenuState)) {
-        change(&mut self.state);
-        // The recorder's hold is the daemon's pause: the menu shows it as running.
-        self.redraw();
+        pooled(|| {
+            change(&mut self.state);
+            // The recorder's hold is the daemon's pause: the menu shows it as running.
+            self.redraw();
+        });
     }
 
     fn redraw(&mut self) {
@@ -349,6 +352,11 @@ impl MenuBar {
     /// menu bar shows the icon. When it never does, a window says so once. The login item is not
     /// read here: see [`login_state`].
     pub fn refresh(&mut self) {
+        pooled(|| self.recheck());
+    }
+
+    /// [`Self::refresh`], inside its autorelease pool.
+    fn recheck(&mut self) {
         let trusted = ax::is_process_trusted(false);
         if trusted != self.trusted {
             self.trusted = trusted;
@@ -388,6 +396,11 @@ impl MenuBar {
 
     /// Opens the settings window on `page`, in front.
     pub fn open_settings(&mut self, page: Option<usize>) {
+        pooled(|| self.show_settings(page));
+    }
+
+    /// [`Self::open_settings`], inside its autorelease pool.
+    fn show_settings(&mut self, page: Option<usize>) {
         self.reread_login();
         if self.window.is_none() {
             match SettingsWindow::new(self.app.main_thread()) {
@@ -448,13 +461,15 @@ impl MenuBar {
     /// returns at once and the daemon goes on serving its hotkeys and configuration reloads
     /// while the report is open.
     pub fn show_report(&mut self, title: &str, text: &str) {
-        self.notify(
-            title,
-            "",
-            Some(text),
-            vec![("OK", Click::Close), ("Copy", Click::Copy(text.to_owned()))],
-            false,
-        );
+        pooled(|| {
+            self.notify(
+                title,
+                "",
+                Some(text),
+                vec![("OK", Click::Close), ("Copy", Click::Copy(text.to_owned()))],
+                false,
+            );
+        });
     }
 
     /// Shows a result window with `message`, an optional monospaced `report` and a button per
@@ -670,9 +685,15 @@ impl MenuBar {
     /// only the app and follows the config file for the settings window; call it every few
     /// milliseconds.
     pub fn next_command(&mut self) -> Option<Command> {
+        pooled(|| self.take_command())
+    }
+
+    /// [`Self::next_command`], inside its autorelease pool.
+    fn take_command(&mut self) -> Option<Command> {
         self.poll_update();
         self.notices.retain(|open| open.notice.is_visible());
-        let dark = self.dark();
+        // Only an open settings window shows the appearance; asking on every turn is for nothing.
+        let dark = self.window.as_ref().is_some_and(SettingsWindow::is_visible) && self.dark();
         if let Some(outcome) = self.window.as_mut().and_then(|window| window.tick(dark)) {
             self.outcome(outcome);
         }

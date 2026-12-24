@@ -9,6 +9,10 @@ the release's section; add entries under Unreleased as changes land.
 
 ### Fixed
 
+- macOS: nomouse's memory no longer grows for as long as it runs (about 400 MB a day, all of it
+  freed only by quitting). What macOS hands out while nomouse waits, draws labels, reads windows
+  or updates its menu is now freed at once, and so are the label windows a configuration change
+  replaces. nomouse also uses less CPU while idle. Every earlier release has the leak.
 - macOS: nomouse no longer asks macOS for its login item status every 2 seconds. Each of those
   lookups was logged by the system's background task daemon, about one a second, and that
   pushed older entries out of the system log. The status is now read at launch, when the

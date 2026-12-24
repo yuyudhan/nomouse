@@ -17,6 +17,7 @@ use nomouse_sys_macos::ax::{AxElement, AxValue, is_process_trusted};
 use nomouse_sys_macos::input::{self, MouseEventKind};
 use nomouse_sys_macos::observe::AppObserver;
 use nomouse_sys_macos::overlay::{Overlay as Panels, label_sizer};
+use nomouse_sys_macos::pool::pooled;
 use nomouse_sys_macos::tap::EventTap;
 use nomouse_sys_macos::{
     Button, KeyLayout, Label, LabelStyle, ModifierFlags, Outline, TapEvent, layout,
@@ -493,11 +494,11 @@ impl MacPlatform {
 
 impl ElementSource for MacPlatform {
     fn elements(&mut self, scope: Scope) -> Result<Vec<Element>, PlatformError> {
-        self.scan(scope, false)
+        pooled(|| self.scan(scope, false))
     }
 
     fn first_elements(&mut self, scope: Scope) -> Result<Vec<Element>, PlatformError> {
-        self.scan(scope, true)
+        pooled(|| self.scan(scope, true))
     }
 
     fn focused_app(&mut self) -> Result<Option<nomouse_core::AppIdentity>, PlatformError> {
@@ -627,16 +628,15 @@ impl MacPlatform {
 
 impl Overlay for MacPlatform {
     fn show(&mut self, hints: &[Hint], typed: &str) -> Result<(), PlatformError> {
-        self.present(&Frame {
+        self.show_frame(&Frame {
             hints,
             typed,
             ..Frame::default()
-        });
-        Ok(())
+        })
     }
 
     fn show_frame(&mut self, frame: &Frame<'_>) -> Result<(), PlatformError> {
-        self.present(frame);
+        pooled(|| self.present(frame));
         Ok(())
     }
 
@@ -673,6 +673,13 @@ fn post(
 
 impl InputInjector for MacPlatform {
     fn perform(&mut self, action: &Action) -> Result<(), PlatformError> {
+        pooled(|| self.act(action))
+    }
+}
+
+impl MacPlatform {
+    /// Carries out `action` ([`InputInjector::perform`]).
+    fn act(&self, action: &Action) -> Result<(), PlatformError> {
         if !input::can_post_events() {
             return Err(not_trusted());
         }
@@ -756,6 +763,13 @@ impl HotkeySource for MacPlatform {
     }
 
     fn next_event(&mut self, timeout: Duration) -> Result<Option<InputEvent>, PlatformError> {
+        pooled(|| self.wait_event(timeout))
+    }
+}
+
+impl MacPlatform {
+    /// Waits up to `timeout` for the next event ([`HotkeySource::next_event`]).
+    fn wait_event(&mut self, timeout: Duration) -> Result<Option<InputEvent>, PlatformError> {
         // A scan longer than about a second gets the tap disabled; without this the next key
         // would slip past it to the app.
         self.tap

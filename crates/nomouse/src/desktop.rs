@@ -302,12 +302,14 @@ mod macos {
         }
 
         /// The next request for the daemon's loop; the menu bar app carries out what concerns
-        /// only itself (settings, About, start at login, the update check). It also services
-        /// the menu and windows, which share the daemon's thread with the backend; without a
-        /// backend this is all that runs them.
+        /// only itself (settings, About, start at login, the update check). The menu and
+        /// windows share the daemon's thread with the backend, which runs them while it waits
+        /// for its next event; without a backend this is all that runs them.
         pub(crate) fn next(&mut self) -> Option<Request> {
             let menu_bar = self.menu_bar.as_mut()?;
-            menu_bar.pump(Duration::ZERO);
+            if !menu_bar.state().active {
+                menu_bar.pump(Duration::ZERO);
+            }
             while let Some(command) = menu_bar.next_command() {
                 let mode = |mode| Some(Request::Run(mode));
                 let ask = match command {

@@ -1,5 +1,7 @@
 //! The AppKit application object, the run loop, screens and running applications.
 
+use crate::pool::pooled;
+use crate::types::ScreenFrame;
 use objc2::rc::Retained;
 use objc2::runtime::NSObjectProtocol;
 use objc2::{MainThreadMarker, sel};
@@ -10,8 +12,6 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRunLoop, kCFRunLoopDefaultMode};
 use objc2_foundation::{NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSProcessInfo, NSString};
-
-use crate::types::ScreenFrame;
 
 /// AppKit objects may only be used on the main thread, and nomouse was called elsewhere.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,50 +52,61 @@ impl App {
     }
 
     /// Runs the run loop for up to `seconds` (returning early once a source fired, such as the
-    /// event tap), then dispatches pending AppKit events.
+    /// event tap), then dispatches pending AppKit events. The run loop and every event get an
+    /// autorelease pool of their own, as in `NSApplication.run`.
     pub fn pump(&self, seconds: f64) {
-        // SAFETY: kCFRunLoopDefaultMode is an immutable CFString constant.
-        let mode = unsafe { kCFRunLoopDefaultMode };
-        CFRunLoop::run_in_mode(mode, seconds, true);
+        pooled(|| {
+            // SAFETY: kCFRunLoopDefaultMode is an immutable CFString constant.
+            let mode = unsafe { kCFRunLoopDefaultMode };
+            CFRunLoop::run_in_mode(mode, seconds, true);
+        });
+        while pooled(|| self.dispatch_pending()) {}
+    }
+
+    /// Dispatches the oldest pending AppKit event; whether there was one.
+    fn dispatch_pending(&self) -> bool {
         let past = NSDate::distantPast();
-        loop {
-            // SAFETY: NSDefaultRunLoopMode is an immutable NSString constant, and the date is
-            // a valid NSDate; the call only dequeues events already pending.
-            let event = unsafe {
-                self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
-                    NSEventMask::Any,
-                    Some(&past),
-                    NSDefaultRunLoopMode,
-                    true,
-                )
-            };
-            let Some(event) = event else { break };
-            self.app.sendEvent(&event);
-        }
+        // SAFETY: NSDefaultRunLoopMode is an immutable NSString constant, and the date is
+        // a valid NSDate; the call only dequeues events already pending.
+        let event = unsafe {
+            self.app.nextEventMatchingMask_untilDate_inMode_dequeue(
+                NSEventMask::Any,
+                Some(&past),
+                NSDefaultRunLoopMode,
+                true,
+            )
+        };
+        let Some(event) = event else { return false };
+        self.app.sendEvent(&event);
+        true
     }
 
     /// Every screen's frame, the primary (menu bar) screen first.
     pub fn screens(&self) -> Vec<ScreenFrame> {
-        NSScreen::screens(self.mtm)
-            .iter()
-            .map(|screen| {
-                let frame = screen.frame();
-                ScreenFrame {
-                    x: frame.origin.x,
-                    y: frame.origin.y,
-                    width: frame.size.width,
-                    height: frame.size.height,
-                }
-            })
-            .collect()
+        pooled(|| {
+            NSScreen::screens(self.mtm)
+                .iter()
+                .map(|screen| {
+                    let frame = screen.frame();
+                    ScreenFrame {
+                        x: frame.origin.x,
+                        y: frame.origin.y,
+                        width: frame.size.width,
+                        height: frame.size.height,
+                    }
+                })
+                .collect()
+        })
     }
 
     /// Each screen's backing scale factor (2.0 on Retina), in [`App::screens`] order.
     pub fn screen_scales(&self) -> Vec<f64> {
-        NSScreen::screens(self.mtm)
-            .iter()
-            .map(|screen| screen.backingScaleFactor())
-            .collect()
+        pooled(|| {
+            NSScreen::screens(self.mtm)
+                .iter()
+                .map(|screen| screen.backingScaleFactor())
+                .collect()
+        })
     }
 
     /// Whether the app's effective appearance is dark (Dark Aqua, or its high-contrast
@@ -104,11 +115,13 @@ impl App {
     pub fn prefers_dark(&self) -> bool {
         // SAFETY: both names are immutable NSString constants exported by AppKit.
         let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
-        let names = NSArray::from_slice(&[light, dark]);
-        self.app
-            .effectiveAppearance()
-            .bestMatchFromAppearancesWithNames(&names)
-            .is_some_and(|best| best.isEqualToString(dark))
+        pooled(|| {
+            let names = NSArray::from_slice(&[light, dark]);
+            self.app
+                .effectiveAppearance()
+                .bestMatchFromAppearancesWithNames(&names)
+                .is_some_and(|best| best.isEqualToString(dark))
+        })
     }
 
     /// Shows a modal alert with `title`, `message` and `buttons` (the first is the default and
@@ -132,17 +145,21 @@ impl App {
 
 /// The process id of the frontmost application, the one owning the menu bar.
 pub fn frontmost_pid() -> Option<i32> {
-    NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .map(|app| app.processIdentifier())
-        .filter(|pid| *pid > 0)
+    pooled(|| {
+        NSWorkspace::sharedWorkspace()
+            .frontmostApplication()
+            .map(|app| app.processIdentifier())
+            .filter(|pid| *pid > 0)
+    })
 }
 
 /// The bundle identifier (such as `com.apple.TextEdit`) of the running application `pid`.
 pub fn bundle_id(pid: i32) -> Option<String> {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-        .and_then(|app| app.bundleIdentifier())
-        .map(|id| id.to_string())
+    pooled(|| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|app| app.bundleIdentifier())
+            .map(|id| id.to_string())
+    })
 }
 
 /// This process's own bundle identifier, when it runs from an app bundle.
@@ -154,11 +171,13 @@ pub fn own_bundle_id() -> Option<String> {
 
 /// The executable's file name (such as `Terminal`) of the running application `pid`.
 pub fn process_name(pid: i32) -> Option<String> {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
-        .and_then(|app| app.executableURL())
-        .and_then(|url| url.lastPathComponent())
-        .map(|name| name.to_string())
-        .filter(|name| !name.is_empty())
+    pooled(|| {
+        NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            .and_then(|app| app.executableURL())
+            .and_then(|url| url.lastPathComponent())
+            .map(|name| name.to_string())
+            .filter(|name| !name.is_empty())
+    })
 }
 
 /// A running application, as `NSWorkspace` lists it.
@@ -175,21 +194,23 @@ pub struct RunningApp {
 
 /// Every running application that can have UI (regular and accessory apps).
 pub fn running_apps() -> Vec<RunningApp> {
-    NSWorkspace::sharedWorkspace()
-        .runningApplications()
-        .iter()
-        .filter_map(|app| {
-            let policy = app.activationPolicy();
-            let regular = policy == NSApplicationActivationPolicy::Regular;
-            let accessory = policy == NSApplicationActivationPolicy::Accessory;
-            let pid = app.processIdentifier();
-            (pid > 0 && (regular || accessory)).then(|| RunningApp {
-                pid,
-                bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
-                regular,
+    pooled(|| {
+        NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
+            .filter_map(|app| {
+                let policy = app.activationPolicy();
+                let regular = policy == NSApplicationActivationPolicy::Regular;
+                let accessory = policy == NSApplicationActivationPolicy::Accessory;
+                let pid = app.processIdentifier();
+                (pid > 0 && (regular || accessory)).then(|| RunningApp {
+                    pid,
+                    bundle_id: app.bundleIdentifier().map(|id| id.to_string()),
+                    regular,
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
 }
 
 /// The macOS version string, such as `Version 15.1 (Build 24B83)`.

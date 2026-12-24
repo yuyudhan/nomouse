@@ -28,7 +28,11 @@ pub mod observe;
 #[cfg(target_os = "macos")]
 pub mod overlay;
 #[cfg(target_os = "macos")]
+pub mod pool;
+#[cfg(target_os = "macos")]
 pub mod tap;
+#[cfg(all(target_os = "macos", feature = "testing"))]
+pub mod testing;
 #[cfg(target_os = "macos")]
 pub mod ui;
 

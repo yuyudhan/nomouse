@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use nomouse_core::setup::{Presenter, Step};
 use nomouse_sys_macos::app::{App, NotMainThread};
+use nomouse_sys_macos::pool::pooled;
 use nomouse_sys_macos::ui::form::{Form, FormEvent, Page, Row, Spec, Tone};
 use nomouse_sys_macos::ui::status::{MenuLine, StatusItem};
 use nomouse_sys_macos::ui::{self, UiEvent, panels};
@@ -114,22 +115,8 @@ impl Onboarding {
     fn pump(&mut self, duration: Duration) -> Option<Pick> {
         let deadline = Instant::now() + duration;
         loop {
-            self.app.pump(SLICE.as_secs_f64());
-            // A refused item is logged and made again here; the Welcome window still shows.
-            tend(&mut self.item, &mut self.watch);
-            for event in ui::take_events() {
-                let tag = match self.form.translate(&event) {
-                    Some(FormEvent::Pressed(tag)) => tag,
-                    _ => match event {
-                        UiEvent::Action(tag) => tag,
-                        UiEvent::Key { .. } => continue,
-                    },
-                };
-                match tag {
-                    OPEN => return Some(Pick::Open),
-                    QUIT => return Some(Pick::Quit),
-                    _ => {}
-                }
+            if let Some(pick) = pooled(|| self.turn()) {
+                return Some(pick);
             }
             if Instant::now() >= deadline {
                 return None;
@@ -137,8 +124,30 @@ impl Onboarding {
         }
     }
 
+    /// Services the window for one [`SLICE`]; returns the first button or menu pick.
+    fn turn(&mut self) -> Option<Pick> {
+        self.app.pump(SLICE.as_secs_f64());
+        // A refused item is logged and made again here; the Welcome window still shows.
+        tend(&mut self.item, &mut self.watch);
+        for event in ui::take_events() {
+            let tag = match self.form.translate(&event) {
+                Some(FormEvent::Pressed(tag)) => tag,
+                _ => match event {
+                    UiEvent::Action(tag) => tag,
+                    UiEvent::Key { .. } => continue,
+                },
+            };
+            match tag {
+                OPEN => return Some(Pick::Open),
+                QUIT => return Some(Pick::Quit),
+                _ => {}
+            }
+        }
+        None
+    }
+
     fn note(&self, text: &str, tone: Tone) {
-        self.form.set_note(NOTE, text, tone);
+        pooled(|| self.form.set_note(NOTE, text, tone));
     }
 }
 

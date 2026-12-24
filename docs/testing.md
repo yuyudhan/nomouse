@@ -248,6 +248,14 @@ daemon does: a Show Hints pick is handed out by the menu bar and a configuration
 while both windows are open, and OK closes each. A modal window never returns from the first
 call, so the test kills it after a minute and fails.
 
+Memory has an in-process test, `crates/nomouse-macos/tests/memory.rs` (`cargo test -p nomouse-macos
+--features testing --test memory`, part of `just test`): it repeats what the daemon does all day
+(idle turns, app lookups, drawing labels, replacing the overlay, changing the menu, scanning) and
+fails when the live allocations grow with the repeats, as they do when a call into macOS runs
+outside an autorelease pool (`nomouse_sys_macos::pool::pooled`). It needs a logged-in session;
+waiting on the real backend and scanning also need the Accessibility grant and print `SKIP:`
+without it. `NOMOUSE_MEMORY_SCALE=20` repeats everything 20 times as often, for a soak.
+
 Start at login has a real test, `crates/nomouse-macos/tests/start_at_login.rs` (`just
 test-login-item`): it wraps its own
 executable in a signed `nomouse.app` with a separate bundle identifier (`scripts/release/app.sh`),

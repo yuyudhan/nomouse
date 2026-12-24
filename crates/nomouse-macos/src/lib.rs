@@ -57,7 +57,7 @@ pub const ACCESSIBILITY_REQUIREMENT: &str = "Grant nomouse Accessibility access 
 /// [`PlatformError::Unsupported`] off the main thread or on another OS.
 #[cfg(target_os = "macos")]
 pub fn platform(config: &Config) -> Result<Box<dyn Platform>, PlatformError> {
-    Ok(Box::new(MacPlatform::new(config)?))
+    nomouse_sys_macos::pool::pooled(|| Ok(Box::new(MacPlatform::new(config)?) as Box<dyn Platform>))
 }
 
 /// Creates the macOS backend; on other systems this always fails.
@@ -94,6 +94,12 @@ pub fn first_run_dialogs() -> Option<Box<dyn nomouse_core::setup::Presenter>> {
 /// Environment checks for `nomouse doctor`: (check name, `Ok(detail)` or `Err(problem and fix)`).
 #[cfg(target_os = "macos")]
 pub fn doctor(config: &Config) -> Vec<(String, Result<String, String>)> {
+    nomouse_sys_macos::pool::pooled(|| environment_checks(config))
+}
+
+/// The checks of [`doctor`], which the running daemon also makes for its menu.
+#[cfg(target_os = "macos")]
+fn environment_checks(config: &Config) -> Vec<(String, Result<String, String>)> {
     use nomouse_sys_macos::{app, ax, input};
 
     let mut checks = vec![("macOS version".to_owned(), Ok(app::os_version()))];

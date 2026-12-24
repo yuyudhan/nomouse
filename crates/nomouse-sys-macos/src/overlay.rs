@@ -15,6 +15,7 @@ use objc2_foundation::NSString;
 use objc2_quartz_core::{CALayer, CATextLayer, CATransaction, kCAAlignmentCenter};
 
 use crate::app::App;
+use crate::pool::pooled;
 use crate::types::{Label, LabelStyle, Outline, Rgba, ScreenFrame};
 
 /// The monospaced font the labels use; Menlo ships with every macOS release.
@@ -316,6 +317,18 @@ impl Overlay {
         style: &LabelStyle,
         opacity: f32,
     ) {
+        pooled(|| self.draw(app, labels, outlines, style, opacity));
+    }
+
+    /// [`Self::show`], inside its autorelease pool.
+    fn draw(
+        &mut self,
+        app: &App,
+        labels: &[Label],
+        outlines: &[Outline],
+        style: &LabelStyle,
+        opacity: f32,
+    ) {
         let remade = self.sync_panels(app);
         let now = Drawn {
             labels: labels.to_vec(),
@@ -375,17 +388,19 @@ impl Overlay {
         if !self.visible {
             return;
         }
-        CATransaction::begin();
-        CATransaction::setDisableActions(true);
-        for panel in &self.panels {
-            // SAFETY: clearing the sublayer array with `None` is always valid.
-            unsafe { panel.root.setSublayers(None) };
-            panel.window.orderOut(None);
-        }
-        CATransaction::commit();
-        CATransaction::flush();
+        pooled(|| {
+            CATransaction::begin();
+            CATransaction::setDisableActions(true);
+            for panel in &self.panels {
+                // SAFETY: clearing the sublayer array with `None` is always valid.
+                unsafe { panel.root.setSublayers(None) };
+                panel.window.orderOut(None);
+            }
+            CATransaction::commit();
+            CATransaction::flush();
+            self.label_layers.clear();
+        });
         self.drawn = None;
-        self.label_layers.clear();
         self.visible = false;
     }
 
@@ -397,10 +412,15 @@ impl Overlay {
 
 impl Drop for Overlay {
     fn drop(&mut self) {
-        for panel in self.panels.drain(..) {
-            panel.window.orderOut(None);
-            panel.window.close();
-        }
+        // Closing a window autoreleases it; a configuration reload drops the overlay outside
+        // any other pool.
+        pooled(|| {
+            self.label_layers.clear();
+            for panel in self.panels.drain(..) {
+                panel.window.orderOut(None);
+                panel.window.close();
+            }
+        });
     }
 }
 

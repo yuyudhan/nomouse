@@ -37,6 +37,11 @@ harness = false
 required-features = ["testing"]
 
 [[test]]
+name = "memory"
+harness = false
+required-features = ["testing"]
+
+[[test]]
 name = "start_at_login"
 harness = false
 required-features = ["testing"]
