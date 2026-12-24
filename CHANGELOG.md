@@ -7,6 +7,8 @@ the release's section; add entries under Unreleased as changes land.
 
 ## [Unreleased]
 
+## [0.1.23] - 2026-12-24
+
 ### Fixed
 
 - macOS: nomouse's memory no longer grows for as long as it runs (about 400 MB a day, all of it
